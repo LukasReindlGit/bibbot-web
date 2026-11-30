@@ -67,11 +67,18 @@ w.__bibbotSnapshot = (host: string) => {
       a.removeAttribute('target')
     } catch {}
   })
+  // Consent/paywall dialogs lock scrolling (fixed body, overflow hidden) and their CSS outranks ours,
+  // so drop the lock classes and the dialog containers, then force normal flow inline.
+  doc.querySelectorAll('[id^="sp_message"], [class*="sp_message"]').forEach((e) => e.remove())
+  for (const el of [doc.documentElement, doc.body]) {
+    el.className = el.className.split(/\s+/).filter((c) => !/^(sp-message-open|no-?scroll|scroll-?lock\w*|modal-open|is-locked|overflow-hidden)$/.test(c)).join(' ')
+    for (const [k, v] of [['overflow', 'visible'], ['position', 'static'], ['height', 'auto']]) el.style.setProperty(k, v, 'important')
+  }
   const base = doc.createElement('base')
   base.href = location.href
   doc.head.prepend(base)
   const style = doc.createElement('style')
-  style.textContent = 'html,body{overflow:auto!important;position:static!important;height:auto!important}[data-bibbot]{position:fixed;z-index:2147483647;top:8px;left:8px;padding:6px 12px;border-radius:999px;background:#1f2937;color:#fff!important;font:600 14px system-ui,sans-serif;text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.35)}'
+  style.textContent = '[data-bibbot]{position:fixed;z-index:2147483647;top:8px;left:8px;padding:6px 12px;border-radius:999px;background:#1f2937;color:#fff!important;font:600 14px system-ui,sans-serif;text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.35)}'
   doc.head.append(style)
   const back = doc.createElement('a')
   back.setAttribute('data-bibbot', '')

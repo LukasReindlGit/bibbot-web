@@ -5,9 +5,9 @@ import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 
-const html = `<!doctype html><html><head><title>t</title>
-<style id=a>.main{color:red}</style><style id=b></style></head>
-<body onload="alert(1)"><h1>Titel der Meldung mit genug Wörtern</h1>
+const html = `<!doctype html><html class="sp-message-open"><head><title>t</title>
+<style id=a>.main{color:red} html.sp-message-open body{position:fixed!important;overflow:hidden!important}</style><style id=b></style></head>
+<body onload="alert(1)" style="position:fixed;overflow:hidden"><div style="height:3000px"></div><h1>Titel der Meldung mit genug Wörtern</h1>
 <div class=pay>Bitte zahlen</div><div class=pay id=p2>Nochmal zahlen</div><div class=main><p>Teaser</p></div>
 <img src="/pic.png"><a href="https://www.spiegel.de/politik/x-a-1" target=_blank>spiegel</a><a href="https://example.com/z">other</a>
 <script>document.title='changed'</script><noscript>nojs</noscript><iframe src="https://ads.example"></iframe>
@@ -45,6 +45,13 @@ test('insert replaces the paywall with the library text; snapshot keeps design, 
     assert.match(snap, /href="bibbot-read:https%3A%2F%2Fwww\.spiegel\.de%2Fpolitik%2Fx-a-1"/) // supported paper -> via the app
     assert.match(snap, /href="https:\/\/example\.com\/z"/)    // everything else untouched
     assert.match(snap, /data-bibbot[^>]*href="bibbot-home:"/)
+
+    // the snapshot must scroll even though the original body was scroll-locked
+    const view = await browser.newPage({ viewport: { width: 390, height: 700 } })
+    await view.setContent(snap)
+    const scrolled = await view.evaluate(() => { scrollTo(0, 500); return [document.scrollingElement!.scrollTop, document.scrollingElement!.scrollHeight] })
+    assert.equal(scrolled[0], 500)
+    assert.ok(scrolled[1] > 3000)
   } finally {
     await browser.close()
     server.close()
