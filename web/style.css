@@ -6,7 +6,7 @@ main { max-width:42rem; margin:0 auto; padding:1rem 16px 4rem; }
 h1 { font-size:1.3rem; margin:.5rem 0 1rem; }
 header { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
 a { color:var(--accent); }
-input, button { font:inherit; padding:.7rem .8rem; border-radius:.6rem; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+input, button, select { font:inherit; padding:.7rem .8rem; border-radius:.6rem; border:1px solid var(--line); background:var(--card); color:var(--fg); }
 button { cursor:pointer; }
 button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
 button.link { border:0; background:none; color:var(--muted); padding:.3rem; }
@@ -25,3 +25,6 @@ h2 { font-size:.95rem; color:var(--muted); text-transform:uppercase; letter-spac
 article { font-family:Georgia, serif; font-size:1.15rem; line-height:1.65; }
 article h1 { font-family:system-ui, sans-serif; line-height:1.25; }
 .status { margin:3rem 0; text-align:center; color:var(--muted); }
+form.stack { display:grid; gap:1rem; }
+form.stack label { display:grid; gap:.3rem; font-size:.9rem; color:var(--muted); }
+select { font:inherit; padding:.7rem .8rem; border-radius:.6rem; border:1px solid var(--line); background:var(--card); color:var(--fg); }

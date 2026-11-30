@@ -4,7 +4,7 @@ import { join, dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto'
 import { config } from './config.js'
-import { fetchArticle, hostFor } from './runner.js'
+import { fetchArticle, hostFor, resetLibrarySession } from './runner.js'
 import * as store from './store.js'
 
 const webDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'web')
@@ -78,6 +78,20 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     store.endSession(cookieToken(req))
     return send(res, 200, {}, { 'set-cookie': cookie('', 0) })
   }
+  if (path === '/api/settings') {
+    if (method === 'PUT') {
+      try {
+        const { providerId, options } = await readBody(req)
+        store.setProviderSettings(String(providerId), options ?? {})
+      } catch (e: any) { return send(res, 400, { error: e.message }) }
+      await resetLibrarySession()
+    }
+    const s = store.getProviderSettings()
+    // never send secrets back: only which fields are set, and the non-password values
+    const fields = s ? store.providerList().find((p) => p.id === s.id)!.fields : []
+    const values = Object.fromEntries(fields.filter((f: any) => f.type !== 'password').map((f: any) => [f.id, s!.options[f.id]]))
+    return send(res, 200, { providerId: s?.id ?? null, values, providers: store.providerList() })
+  }
   if (path === '/api/tiles') {
     if (method === 'PUT') {
       try {
@@ -93,6 +107,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     let url: URL
     try { url = store.normalizeUrl((await readBody(req)).url) } catch { return send(res, 400, { error: 'Ungültige URL.' }) }
     if (!hostFor(url)) return send(res, 400, { error: 'Diese Nachrichtenseite wird nicht unterstützt.' })
+    if (!store.getProviderSettings()) return send(res, 400, { error: 'Bibliothek ist noch nicht eingerichtet (Einstellungen).' })
     const id = store.articleId(url)
     if (store.getArticle(id)) return send(res, 200, { articleId: id })
     return send(res, 202, { jobId: startJob(url, id) })

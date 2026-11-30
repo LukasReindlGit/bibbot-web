@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { config } from './config.js'
 import type { Article } from './runner.js'
+import { providers } from './vendor.js'
 
 const dir = (...p: string[]) => join(config.dataDir, ...p)
 mkdirSync(dir('articles'), { recursive: true })
@@ -59,3 +60,27 @@ export function createSession(): string {
 }
 export const validSession = (t: string) => (sessions[hash(t)] ?? 0) > Date.now()
 export function endSession(t: string) { delete sessions[hash(t)]; writeJson(sessionsPath, sessions) }
+
+// ---- library (provider) login, set on the settings page ----
+export type ProviderSettings = { id: string; options: Record<string, string> }
+const providerPath = dir('provider.json')
+const fieldsOf = (id: string): { id: string; display: string; type: string }[] => (providers as any)[id]?.options ?? []
+export const providerList = () => Object.entries<any>(providers).map(([id, p]) => ({ id, name: p.name, fields: p.options }))
+
+export function getProviderSettings(): ProviderSettings | null {
+  const saved = readJson<ProviderSettings | null>(providerPath, null)
+  if (saved) return saved
+  // optional fallback: PROVIDER + PROVIDER_<FIELD> env vars
+  const id = process.env.PROVIDER
+  if (!id || !fieldsOf(id).length) return null
+  return { id, options: Object.fromEntries(fieldsOf(id).map((f) => [f.id, process.env[`PROVIDER_${f.id.toUpperCase()}`] ?? ''])) }
+}
+export function setProviderSettings(id: string, input: Record<string, string>) {
+  const fields = fieldsOf(id)
+  if (!fields.length) throw new Error('Unbekannte Bibliothek.')
+  const old = getProviderSettings()?.id === id ? getProviderSettings()!.options : {}
+  // a blank field keeps the stored value (so the password never has to be sent back)
+  const options = Object.fromEntries(fields.map((f) => [f.id, String(input[f.id] || old[f.id] || '').trim()]))
+  if (Object.values(options).some((v) => !v)) throw new Error('Bitte alle Felder ausfüllen.')
+  writeJson(providerPath, { id, options })
+}

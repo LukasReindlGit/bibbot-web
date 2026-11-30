@@ -14,8 +14,8 @@ const call = (path: string, method = 'GET', body?: unknown) =>
 
 before(async () => {
   proc = spawn('node', ['dist/server.js'], {
-    env: { ...process.env, PORT: String(PORT), BASE_PATH: '/bib', DATA_DIR: mkdtempSync(join(tmpdir(), 'bb-')), APP_PASSWORD: 'correct horse battery', PROVIDER: 'voebb.de', PROVIDER_USERNAME: 'u', PROVIDER_PASSWORD: 'p', INSECURE_COOKIES: '1' },
-    stdio: 'inherit',
+    env: { ...process.env, PORT: String(PORT), BASE_PATH: '/bib', DATA_DIR: mkdtempSync(join(tmpdir(), 'bb-')), APP_PASSWORD: 'correct horse battery', INSECURE_COOKIES: '1' },
+    stdio: 'ignore',
   })
   for (let i = 0; i < 50; i++) { try { if ((await call('/healthz')).ok) return } catch {} await new Promise((r) => setTimeout(r, 200)) }
   throw new Error('server did not start')
@@ -59,4 +59,20 @@ test('login is throttled after repeated failures', async () => {
   let last = 0
   for (let i = 0; i < 12; i++) last = (await call('/api/login', 'POST', { password: 'bad' + i })).status
   assert.equal(last, 429)
+})
+
+test('settings: no library yet blocks articles; saving keeps the password secret', async () => {
+  cookie = cookie || ''
+  const before = await (await call('/api/settings')).json()
+  assert.equal(before.providerId, null)
+  assert.ok(before.providers.length > 5)
+  assert.equal((await call('/api/articles', 'POST', { url: 'https://www.spiegel.de/x-a-1' })).status, 400)
+  assert.equal((await call('/api/settings', 'PUT', { providerId: 'nope', options: {} })).status, 400)
+  assert.equal((await call('/api/settings', 'PUT', { providerId: 'voebb.de', options: { username: 'u' } })).status, 400)
+  const ok = await (await call('/api/settings', 'PUT', { providerId: 'voebb.de', options: { username: 'u', password: 'secret-pw' } })).json()
+  assert.equal(ok.providerId, 'voebb.de')
+  assert.equal(ok.values.username, 'u')
+  assert.doesNotMatch(JSON.stringify(ok.values), /secret-pw/)
+  // blank password on update keeps the stored one
+  assert.equal((await call('/api/settings', 'PUT', { providerId: 'voebb.de', options: { username: 'u2', password: '' } })).status, 200)
 })

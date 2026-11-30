@@ -1,8 +1,9 @@
 import { chromium, type Browser, type BrowserContext } from 'playwright'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, rmSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { config, providerOptions } from './config.js'
+import { config } from './config.js'
+import { getProviderSettings } from './store.js'
 import { sites, SourceBot } from './vendor.js'
 import { setContext } from './shim/browser.js'
 import { clean } from './sanitize.js'
@@ -28,6 +29,13 @@ async function start() {
 }
 const ready = start()
 
+// call after the library login changed: forget the old library session
+export async function resetLibrarySession() {
+  await ready
+  await library.clearCookies()
+  rmSync(statePath, { force: true })
+}
+
 export const hostFor = (url: URL) => [url.host, url.host.replace(/^(m|amp)\./, 'www.')].find((h) => sites[h])
 
 // 1. open the article (paywalled) page and derive a library search query from it
@@ -48,10 +56,14 @@ async function readArticlePage(url: URL, host: string) {
 
 // 2. log in to the library (upstream SourceBot) and extract the article text
 function readFromLibrary(site: any, articleInfo: any, onStatus: (m: string) => void): Promise<string[]> {
+  const provider = getProviderSettings()
+  if (!provider) return Promise.reject(new Error('Bibliothek ist noch nicht eingerichtet (Einstellungen).'))
+  // BibBot keeps provider options under "<provider>.options.<field>"
+  const providerOptions = Object.fromEntries(Object.entries(provider.options).map(([k, v]) => [`${provider.id}.options.${k}`, v]))
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Zeitüberschreitung bei der Bibliothek')), config.jobTimeoutMs)
     const done = (fn: () => void) => { clearTimeout(timer); fn() }
-    const bot = new SourceBot(site.source, config.providerId, providerOptions, site.sourceParams, articleInfo, (m: any) => {
+    const bot = new SourceBot(site.source, provider.id, providerOptions, site.sourceParams, articleInfo, (m: any) => {
       if (m.type === 'status') {
         if (m.action === 'interaction_required') done(() => reject(new Error('Die Bibliothek verlangt ein Captcha – bitte später erneut versuchen.')))
         else if (m.message) onStatus(m.message)

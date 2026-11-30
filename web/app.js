@@ -29,7 +29,7 @@ function showLogin(msg = '') {
 const findUrl = (text) => /https?:\/\/\S+/.exec(text || '')?.[0]
 
 async function showHome() {
-  const [{ tiles }, { articles }] = await Promise.all([api('api/tiles'), api('api/articles')])
+  const [{ tiles }, { articles }, settings] = await Promise.all([api('api/tiles'), api('api/articles'), api('api/settings')])
   let editing = false
   const err = $('p', { className: 'error' })
   const input = $('input', { type: 'url', placeholder: 'Artikel-Link einfügen', required: true })
@@ -58,7 +58,9 @@ async function showHome() {
   const recent = $('ul', { className: 'recent' }, ...articles.map((a) =>
     $('li', {}, $('a', { href: `#a=${a.id}`, textContent: a.title || a.url }), $('div', { className: 'meta', textContent: `${a.host} · ${fmt(a.fetchedAt)}` }))))
   show(
-    $('header', {}, $('h1', { textContent: 'BibBot Web' }), $('button', { className: 'link', textContent: 'Abmelden', onclick: () => api('api/logout', 'POST').then(route) })),
+    $('header', {}, $('h1', { textContent: 'BibBot Web' }),
+      $('span', {}, $('a', { href: '#settings', textContent: 'Einstellungen' }), ' ', $('button', { className: 'link', textContent: 'Abmelden', onclick: () => api('api/logout', 'POST').then(route) }))),
+    ...(settings.providerId ? [] : [$('p', {}, $('a', { href: '#settings', textContent: 'Bibliothek einrichten →' }), ' (nötig, um Artikel zu lesen)')]),
     form, err, $('h2', { textContent: 'Zeitungen' }), grid, edit,
     ...(articles.length ? [$('h2', { textContent: 'Zuletzt gelesen' }), recent] : []),
   )
@@ -93,6 +95,32 @@ async function showArticle(id) {
   )
 }
 
+async function showSettings() {
+  const s = await api('api/settings')
+  const err = $('p', { className: 'error' })
+  const select = $('select', {}, $('option', { value: '', textContent: '– Bibliothek wählen –' }),
+    ...s.providers.map((p) => $('option', { value: p.id, textContent: p.name, selected: p.id === s.providerId })))
+  const fields = $('div')
+  const renderFields = () => {
+    const p = s.providers.find((x) => x.id === select.value)
+    fields.replaceChildren(...(p?.fields ?? []).map((f) => $('label', {}, f.display, $('input', {
+      name: f.id, type: f.type, autocomplete: 'off', required: f.type !== 'password' || select.value !== s.providerId,
+      placeholder: f.type === 'password' && select.value === s.providerId ? '(gespeichert – leer lassen zum Behalten)' : '',
+      value: select.value === s.providerId ? s.values[f.id] ?? '' : '',
+    }))))
+  }
+  select.onchange = renderFields
+  renderFields()
+  const form = $('form', { className: 'stack' }, $('label', {}, 'Bibliothek', select), fields, $('button', { className: 'primary', textContent: 'Speichern' }), err)
+  form.onsubmit = async (e) => {
+    e.preventDefault()
+    const options = Object.fromEntries([...fields.querySelectorAll('input')].map((i) => [i.name, i.value]))
+    try { await api('api/settings', 'PUT', { providerId: select.value, options }); location.hash = '' } catch (x) { err.textContent = x.message }
+  }
+  show($('button', { className: 'link', textContent: '← Zurück', onclick: () => { location.hash = '' } }), $('h1', { textContent: 'Einstellungen' }),
+    $('p', { className: 'meta', textContent: 'Zugangsdaten Ihrer Bibliothek (Bibliotheksausweis). Sie werden nur auf Ihrem Server gespeichert.' }), form)
+}
+
 async function route() {
   const { authenticated } = await api('api/session')
   if (!authenticated) return showLogin()
@@ -101,6 +129,7 @@ async function route() {
   const shared = findUrl(q.get('url') || q.get('text') || '')
   if (shared) { history.replaceState(null, '', './'); return openArticle(shared) }
   const id = /^#a=([a-f0-9]+)$/.exec(location.hash)?.[1]
+  if (location.hash === '#settings') return showSettings()
   return id ? showArticle(id) : showHome()
 }
 addEventListener('hashchange', route)

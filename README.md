@@ -23,11 +23,14 @@ BibBot's own (vendored, see below).
 ## Run it
 
 ```sh
-cp .env.example .env     # set APP_PASSWORD, PROVIDER + your library login, DOMAIN
-docker compose run --rm --no-deps -e APP_PASSWORD=x -e PROVIDER=x app node dist/cli.js providers   # valid PROVIDER ids + their fields
+cp .env.example .env     # set APP_PASSWORD and DOMAIN
 mkdir -p data && chown 1000:1000 data
 docker compose up -d --build
 ```
+
+Then open the app, sign in with `APP_PASSWORD`, go to **Einstellungen**, pick your library and
+enter your library card's username and password. They are stored in `data/provider.json`
+(mode 600) on your server and never sent back to the browser.
 
 `docker-compose.yml` expects a [jwilder nginx-proxy](https://github.com/nginx-proxy/nginx-proxy)
 on the external network `PROXY_NETWORK` and serves the app at `https://$DOMAIN$BASE_PATH/`
@@ -45,12 +48,12 @@ On iOS paste the link into the field.
 | Variable | |
 |---|---|
 | `APP_PASSWORD` | Login of the web app, ≥ 12 characters. Same on all devices; sessions last `SESSION_DAYS` (30). |
-| `PROVIDER`, `PROVIDER_USERNAME`, `PROVIDER_PASSWORD` (`PROVIDER_CITY`/`PROVIDER_NAME`) | Your library, see `npm run providers`. |
+| `PROVIDER`, `PROVIDER_USERNAME`, `PROVIDER_PASSWORD` | Optional: library login from the environment instead of the settings page. |
 | `BASE_PATH` | e.g. `/bib`. |
 | `JOB_TIMEOUT_SECONDS` | Per-article limit (120). |
 | `TRUST_PROXY=1` | Set by the compose file: believe `X-Real-IP` for the login throttle. |
 
-State lives in `./data`: articles, tiles, hashed session tokens and the library's login
+State lives in `./data`: articles, tiles, the library login (`provider.json`), hashed session tokens and the library's login
 cookies (`library-state.json`, treat like a password; delete it to log out of the library).
 Sign out everywhere by deleting `data/sessions.json`.
 
