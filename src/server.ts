@@ -4,7 +4,7 @@ import { join, dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto'
 import { config } from './config.js'
-import { fetchArticle, hostFor, resetLibrarySession } from './runner.js'
+import { fetchArticle, frontPage, hostFor, resetLibrarySession } from './runner.js'
 import * as store from './store.js'
 import { ensureIcon, readIcon } from './icons.js'
 
@@ -105,9 +105,16 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const tiles = await Promise.all(store.getTiles().map(async (t) => {
       const host = new URL(t.url).hostname
       const m = await ensureIcon(host)
-      return { ...t, icon: m.type ? `api/icon/${host}` : null, color: m.color ?? null }
+      return { ...t, supported: !!hostFor(new URL(t.url)), icon: m.type ? `api/icon/${host}` : null, color: m.color ?? null }
     }))
     return send(res, 200, { tiles })
+  }
+  if (path === '/api/front') {
+    let url: URL
+    try { url = store.normalizeUrl(new URL(req.url!, 'http://x').searchParams.get('url') ?? '') } catch { return send(res, 400) }
+    const host = hostFor(url)
+    if (!host) return send(res, 400, { error: 'Diese Nachrichtenseite wird nicht unterstützt.' })
+    try { return send(res, 200, { items: await frontPage(url, host) }) } catch { return send(res, 502, { error: 'Startseite konnte nicht geladen werden.' }) }
   }
   const icon = /^\/api\/icon\/([\w.-]+)$/.exec(path)
   if (icon) {

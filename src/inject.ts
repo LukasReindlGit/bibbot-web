@@ -9,10 +9,12 @@ import Extractor from '../vendor/bibbot/extractor'
   const ex = new Extractor(site, document.body, siteBot)
   siteBot.extractor = ex
   siteBot.runSelectorQuery = (s: any) => ex.runSelectorQuery(s)
+  const paywall = ex.hasPaywall()
   ex.shouldExtract() // runs the site's own pre-step (e.g. hiding the paywall)
   const text = (s: any) => { try { return s ? ex.runSelectorQuery(s) : '' } catch { return '' } }
   const og = document.querySelector('meta[property="og:title"]')?.getAttribute('content')
   return {
+    paywall,
     articleInfo: ex.extractArticleInfo(),
     title: text(site.selectors.headline) || og || document.title,
     date: text(site.selectors.date),

@@ -46,7 +46,9 @@ async function showHome() {
         logo = $('img', { className: 'logo', src: t.icon, alt: '', loading: 'lazy' })
         logo.addEventListener('error', () => logo.replaceWith(badge)) // no logo found -> initial letter
       }
-      const el = $('a', { className: 'tile', href: t.url, target: '_blank', rel: 'noopener' }, logo, $('span', { className: 'name', textContent: t.name }))
+      // supported newspapers open an in-app article list; others just open the site
+      const link = t.supported ? { href: `#site=${encodeURIComponent(t.url)}` } : { href: t.url, target: '_blank', rel: 'noopener' }
+      const el = $('a', { className: 'tile', ...link }, logo, $('span', { className: 'name', textContent: t.name }))
       if (t.color) el.style.setProperty('--tile-color', t.color)
       if (editing) {
         el.removeAttribute('href')
@@ -89,13 +91,27 @@ async function openArticle(url, errEl) {
   } catch (e) { (errEl || app.appendChild($('p'))).textContent = e.message; errEl && (errEl.className = 'error') }
 }
 
+async function showSite(url) {
+  const status = $('p', { className: 'status', textContent: 'Startseite wird geladen…' })
+  const back = $('button', { className: 'link', textContent: '← Zurück', onclick: () => { location.hash = '' } })
+  show(back, status)
+  try {
+    const { items } = await api(`api/front?url=${encodeURIComponent(url)}`)
+    show($('header', {}, back, $('a', { href: url, target: '_blank', rel: 'noopener', textContent: 'Seite im Browser öffnen' })),
+      $('h1', { textContent: new URL(url).hostname.replace(/^www\./, '') }),
+      items.length ? $('ul', { className: 'recent' }, ...items.map((i) =>
+        $('li', {}, $('a', { href: '#', textContent: i.title, onclick: (e) => { e.preventDefault(); openArticle(i.url) } }))))
+        : $('p', { className: 'meta', textContent: 'Keine Artikel gefunden.' }))
+  } catch (e) { status.textContent = e.message; status.className = 'status error' }
+}
+
 async function showArticle(id) {
   const a = await api(`api/articles/${id}`)
   const body = $('article', {}, $('h1', { textContent: a.title }))
   body.insertAdjacentHTML('beforeend', a.html) // sanitized server-side
   show(
     $('header', {},
-      $('button', { className: 'link', textContent: '← Zurück', onclick: () => { location.hash = '' } }),
+      $('button', { className: 'link', textContent: '← Zurück', onclick: () => (history.length > 1 ? history.back() : (location.hash = '')) }),
       $('button', { className: 'link', textContent: 'Löschen', onclick: async () => { await api(`api/articles/${id}`, 'DELETE'); location.hash = '' } })),
     $('p', { className: 'meta' }, `${a.host} · ${a.date || fmt(a.fetchedAt)} · `, $('a', { href: a.url, textContent: 'Original', target: '_blank', rel: 'noopener' })),
     body,
@@ -137,6 +153,8 @@ async function route() {
   if (shared) { history.replaceState(null, '', './'); return openArticle(shared) }
   const id = /^#a=([a-f0-9]+)$/.exec(location.hash)?.[1]
   if (location.hash === '#settings') return showSettings()
+  const site = /^#site=(.+)$/.exec(location.hash)?.[1]
+  if (site) return showSite(decodeURIComponent(site))
   return id ? showArticle(id) : showHome()
 }
 addEventListener('hashchange', route)
