@@ -1,0 +1,30 @@
+# cp .env.example .env, fill it in, then: docker compose up -d --build
+# Served at https://$DOMAIN$BASE_PATH/ through nginx-proxy (jwilder) on PROXY_NETWORK.
+services:
+  app:
+    build: .
+    image: bibbot-web
+    container_name: bibbot-web
+    init: true
+    env_file: .env
+    user: "${RUN_AS:-1000:1000}"   # must be able to write ./data
+    environment:
+      BASE_PATH: ${BASE_PATH:-}
+      TRUST_PROXY: "1"
+      VIRTUAL_HOST: ${DOMAIN:?set DOMAIN in .env}
+      VIRTUAL_PATH: ${BASE_PATH:-/}/
+      VIRTUAL_PORT: "8080"
+    volumes:
+      - ./data:/data
+    tmpfs: ["/tmp"]
+    shm_size: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [proxy]
+
+networks:
+  proxy:
+    name: ${PROXY_NETWORK:-web}
+    external: true

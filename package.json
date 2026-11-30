@@ -1,0 +1,27 @@
+{
+  "name": "bibbot-web",
+  "version": "0.1.0",
+  "description": "Self-hosted web app that reads paywalled German news articles through your library's press database (server-side port of the BibBot browser extension)",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/build.mjs && node --test --test-force-exit dist-test/*.test.mjs",
+    "providers": "node scripts/build.mjs && node dist/cli.js providers",
+    "sync-upstream": "bash scripts/sync-upstream.sh"
+  },
+  "dependencies": {
+    "playwright": "1.55.0",
+    "sanitize-html": "2.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/sanitize-html": "^2.13.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}
