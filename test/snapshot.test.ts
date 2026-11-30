@@ -9,7 +9,7 @@ const html = `<!doctype html><html class="sp-message-open"><head><title>t</title
 <style id=a>.main{color:red} html.sp-message-open body{position:fixed!important;overflow:hidden!important}</style><style id=b></style></head>
 <body onload="alert(1)" style="position:fixed;overflow:hidden"><div style="height:3000px"></div><h1>Titel der Meldung mit genug Wörtern</h1>
 <div class=pay>Bitte zahlen</div><div class=pay id=p2>Nochmal zahlen</div><div class=main><p>Teaser</p></div>
-<img src="/pic.png"><a href="https://www.spiegel.de/politik/x-a-1" target=_blank>spiegel</a><a href="https://example.com/z">other</a>
+<img src="/pic.png"><img class="lazyload" src="data:image/gif;base64,R0lGOD" data-src="/lazy.png" sizes="auto"><picture><source data-srcset="/a.webp 1x"><img class="lazyload" src="data:image/svg+xml,%3Csvg%3E" data-src="/b.png"></picture><a href="https://www.spiegel.de/politik/x-a-1" target=_blank>spiegel</a><a href="https://example.com/z">other</a>
 <script>document.title='changed'</script><noscript>nojs</noscript><iframe src="https://ads.example"></iframe>
 <script>document.getElementById('b').sheet.insertRule('.cssom{color:blue}')</script></body></html>`
 
@@ -40,6 +40,9 @@ test('insert replaces the paywall with the library text; snapshot keeps design, 
     assert.match(snap, /\.main\{color:red\}/)                 // original CSS kept
     assert.match(snap, /\.cssom\s*\{\s*color: blue/)          // CSSOM-only rules copied into the markup
     assert.match(snap, /<img src="\/pic\.png">/)              // pictures kept (resolved through <base>)
+    assert.match(snap, /<img class="lazyloaded" src="\/lazy\.png"/)       // lazy images get their real src
+    assert.match(snap, /<source data-srcset="\/a\.webp 1x" srcset="\/a\.webp 1x"/)
+    assert.match(snap, /src="\/b\.png"/)
     assert.match(snap, new RegExp(`<base href="http://${host}/">`))
     assert.doesNotMatch(snap, /<script|onload|<iframe|<noscript/i)
     assert.match(snap, /href="bibbot-read:https%3A%2F%2Fwww\.spiegel\.de%2Fpolitik%2Fx-a-1"/) // supported paper -> via the app

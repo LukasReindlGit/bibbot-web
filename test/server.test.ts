@@ -41,6 +41,13 @@ test('api needs login; wrong password rejected; session cookie works', async () 
   assert.equal((await call('/api/tiles')).status, 200)
 })
 
+test('a valid session cookie is re-issued as SameSite=Lax (heals old Strict cookies)', async () => {
+  const set = (await call('/api/session')).headers.get('set-cookie')!
+  assert.match(set, /SameSite=Lax/)
+  assert.equal(set.split(';')[0], cookie)
+  assert.equal((await fetch(`${base}/api/session`)).headers.get('set-cookie'), null) // nothing to refresh without a session
+})
+
 test('default tiles, editing tiles, tile url validation', async () => {
   const { tiles } = await (await call('/api/tiles')).json()
   assert.deepEqual(tiles.map((t: any) => t.name), ['Süddeutsche Zeitung', 'DER SPIEGEL'])

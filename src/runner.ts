@@ -1,4 +1,4 @@
-import { chromium, type Browser, type BrowserContext } from 'playwright'
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { readFileSync, existsSync, rmSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +7,7 @@ import { getProviderSettings } from './store.js'
 import { sites, SourceBot } from './vendor.js'
 import { setContext } from './shim/browser.js'
 import { clean } from './sanitize.js'
+import { BAR_CSS } from './bar.js'
 
 // kind 'article' = paywall replaced with the library text; 'page' = anything else (front page, free article)
 export type Article = { id: string; url: string; host: string; title: string; date: string; kind: 'article' | 'page'; html: string; fetchedAt: string }
@@ -73,23 +74,61 @@ function readFromLibrary(site: any, articleInfo: any, onStatus: (m: string) => v
         if (m.action === 'interaction_required') done(() => reject(new Error('Die Bibliothek verlangt ein Captcha – bitte später erneut versuchen.')))
         else if (m.message) onStatus(m.message)
       } else if (m.type === 'success') done(() => resolve(m.content))
-      else if (m.type === 'failed') done(() => reject(new Error(String(m.message).replace(/^Error: /, ''))))
+      else if (m.type === 'failed') done(() => reject(new Error(String(m.message).replace(/^Error: /, '').replace(/^failed to find content$/, 'Artikel nicht gefunden'))))
     })
     bot.run().catch((e: Error) => done(() => reject(e)))
   })
 }
 
-const words = (s: string) => [...new Set(s.toLowerCase().match(/[a-zäöüß]{5,}/g) ?? [])]
+// ä/ö/ü/ß and their ae/oe/ue/ss spellings (URL slugs) must compare equal
+const fold = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+const words = (s: string) => [...new Set(fold(s).match(/[a-z]{5,}/g) ?? [])]
 // Is the library text really this article? (the press-database search can return a neighbour)
-function looksRight(parts: string[], reference: string) {
+function looksRight(parts: string[], reference: string, strict = false) {
   const ref = words(reference)
-  if (ref.length < 4) return true
-  const text = parts.join(' ').replace(/<[^>]+>/g, ' ').toLowerCase()
+  if (ref.length < 4) return !strict // too little to compare: fine for BibBot's own queries, not for guesses
+  const text = fold(parts.join(' ').replace(/<[^>]+>/g, ' '))
   const hits = ref.filter((w) => text.includes(w)).length
   return hits >= 3 && hits / ref.length >= 0.4
 }
 
-export async function buildPage(url: URL, id: string, onStatus: (m: string) => void): Promise<Article> {
+// Some papers answer a server with a bot check instead of the article.
+const isBlocked = (page: Page) =>
+  page.evaluate(() => document.body.innerText.length < 700 && /Access to this page has been denied|Bestätigung erforderlich|Button gedrückt|verify you are (a )?human/i.test(document.body.innerText))
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+const BLANK_INFO = { edition: '', dateStart: '', dateEnd: '', dateUSStart: '', dateUSEnd: '' }
+
+// Fallback for blocked pages: search the library with the headline the user tapped (or the URL slug)
+// and show the text in a plain reader. No original design, but the article is readable.
+async function readerFromLibrary(url: URL, host: string, id: string, hint: string, onStatus: (m: string) => void): Promise<Article> {
+  const slug = url.pathname.split('/').filter(Boolean).pop()?.replace(/(-a-[0-9a-f-]{36}|-?e?\d[\d.]*|\.html?)$/i, '') ?? ''
+  // link texts look like "Kicker:Headline …"; the kicker only dilutes the search
+  const headline = hint.replace(/^[^:]{2,40}:(?=\S)/, '')
+  const queries = [...new Set([headline.split(/\s+/).slice(0, 10).join(' '), slug.split('-').filter((w) => w.length > 2).join(' ')].filter((q) => words(q).length >= 3))]
+  if (!queries.length) throw new Error('Die Seite blockiert den Server (Bot-Prüfung), und ohne Überschrift lässt sich der Artikel nicht sicher in der Bibliothek finden. Bitte den Artikel über die Startseite öffnen.')
+  onStatus('Seite blockiert den Server – suche den Text in der Bibliothek…')
+  // Guessed queries must be verifiable: the text has to contain the query's words, or we'd risk showing a different article.
+  let parts: string[] | null = null
+  let failure: Error = new Error('Artikel nicht gefunden.')
+  for (const query of queries) {
+    try {
+      const found = await readFromLibrary(sites[host], { ...BLANK_INFO, query }, onStatus)
+      if (looksRight(found, query, true)) { parts = found; break }
+      failure = new Error('Artikel nicht gefunden (der Treffer passte nicht zum Artikel).')
+    } catch (e: any) { failure = e }
+  }
+  if (!parts) throw failure
+  await library.storageState({ path: statePath })
+  const title = (headline || slug.replace(/-/g, ' ')).slice(0, 100)
+  const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{max-width:40rem;margin:0 auto;padding:4rem 16px 3rem;font:1.15rem/1.65 Georgia,serif;color:#1b1b1b;background:#fafaf7}@media(prefers-color-scheme:dark){body{background:#121212;color:#e8e6e1}}h1{font:700 1.5rem/1.25 system-ui,sans-serif}.note{font:.85rem system-ui,sans-serif;color:#6b7280}a{color:#b45309}${BAR_CSS}</style></head>
+<body><a data-bibbot href="bibbot-home:">← BibBot</a><h1>${esc(title)}</h1>
+<p class="note">${esc(host)} lässt den Server nicht auf die Seite – hier der Text aus der Bibliothek. <a href="${esc(url.href)}">Original öffnen</a></p>${parts.map(clean).join('')}</body></html>`
+  return { id, url: url.href, host, title, date: '', kind: 'article', html, fetchedAt: new Date().toISOString() }
+}
+
+export async function buildPage(url: URL, id: string, onStatus: (m: string) => void, hint = ''): Promise<Article> {
   await ready
   const host = hostFor(url)
   if (!host) throw new Error('Diese Nachrichtenseite wird nicht unterstützt.')
@@ -97,6 +136,7 @@ export async function buildPage(url: URL, id: string, onStatus: (m: string) => v
   onStatus('Seite wird geöffnet…')
   const { ctx, page } = await openPage(url, host)
   try {
+    if (await isBlocked(page)) return await readerFromLibrary(url, host, id, hint, onStatus)
     const info = await page.evaluate((h) => (window as any).__bibbot(h), host)
     let kind: Article['kind'] = 'page'
     if (info.paywall) {

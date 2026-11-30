@@ -5,6 +5,7 @@
 import sites from '../vendor/bibbot/sites'
 import SiteBot from '../vendor/bibbot/sitebot'
 import Extractor from '../vendor/bibbot/extractor'
+import { BAR_CSS } from './bar'
 
 const w = window as any
 const resolveHost = (host: string) => [host, host.replace(/^(m|amp)\./, 'www.')].find((h) => sites[h])
@@ -57,13 +58,29 @@ w.__bibbotSnapshot = (host: string) => {
   }
   doc.querySelectorAll('script, noscript, iframe, base, meta[http-equiv], link[rel~=preload], link[rel~=modulepreload], link[rel~=prefetch]').forEach((e) => e.remove())
   doc.querySelectorAll('*').forEach((el) => [...el.attributes].forEach((a) => /^on/i.test(a.name) && el.removeAttribute(a.name)))
+  // Lazy-loading scripts (lazysizes & co.) keep the real URL in data-src while src is a placeholder.
+  // Without scripts those images would stay empty, so move the real URL into src/srcset.
+  const placeholder = (v: string | null) => !v || v.startsWith('data:') || /placeholder|blank|spacer|1x1/i.test(v)
+  doc.querySelectorAll<HTMLElement>('img, source').forEach((el) => {
+    const get = (...names: string[]) => names.map((n) => el.getAttribute(n)).find(Boolean) ?? null
+    const src = get('data-src', 'data-lazy-src', 'data-original', 'data-lazy')
+    const srcset = get('data-srcset', 'data-lazy-srcset')
+    if (src && el.tagName === 'IMG' && placeholder(el.getAttribute('src'))) el.setAttribute('src', src)
+    if (srcset && placeholder(el.getAttribute('srcset'))) el.setAttribute('srcset', srcset)
+    if (src || srcset) el.classList.replace('lazyload', 'lazyloaded') // CSS often hides .lazyload until the script flips it
+    if (el.getAttribute('sizes') === 'auto') el.setAttribute('sizes', '100vw')
+  })
   // links to supported newspapers go back through the app (so they get the library treatment too)
   doc.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((a) => {
     try {
       const u = new URL(a.getAttribute('href')!, location.href)
       if (!/^https?:$/.test(u.protocol)) return
       u.hash = ''
-      a.setAttribute('href', resolveHost(u.host) ? 'bibbot-read:' + encodeURIComponent(u.href) : u.href)
+      // the link text travels along as a search hint (the page itself may be unreachable for the server)
+      // best headline-like text for this link: visible text, nearby heading, image alt, then title/aria-label
+      const text = ([a.textContent, a.closest('article, li, section, div')?.querySelector('h1, h2, h3')?.textContent, a.querySelector('img')?.getAttribute('alt'),
+        a.getAttribute('title'), a.getAttribute('aria-label')].map((t) => (t ?? '').replace(/\s+/g, ' ').replace(/^\w*verlinkung:\s*/i, '').trim()).find((t) => t.length > 15) ?? '').slice(0, 160)
+      a.setAttribute('href', resolveHost(u.host) ? 'bibbot-read:' + encodeURIComponent(u.href) + (text.length > 15 ? '&t=' + encodeURIComponent(text) : '') : u.href)
       a.removeAttribute('target')
     } catch {}
   })
@@ -78,7 +95,7 @@ w.__bibbotSnapshot = (host: string) => {
   base.href = location.href
   doc.head.prepend(base)
   const style = doc.createElement('style')
-  style.textContent = '[data-bibbot]{position:fixed;z-index:2147483647;top:8px;left:8px;padding:6px 12px;border-radius:999px;background:#1f2937;color:#fff!important;font:600 14px system-ui,sans-serif;text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.35)}'
+  style.textContent = BAR_CSS
   doc.head.append(style)
   const back = doc.createElement('a')
   back.setAttribute('data-bibbot', '')

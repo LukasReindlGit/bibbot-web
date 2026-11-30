@@ -76,6 +76,7 @@ Sign out everywhere by deleting `data/sessions.json`.
 
 - Some libraries show a captcha now and then (Genios); the app then reports it instead of
   solving it. Try again later.
+- Some papers (Süddeutsche Zeitung article pages at the time of writing) answer a server with a bot check. Bot checks are not worked around: the app then searches the library with the headline of the link you tapped (or the URL slug) and shows the text in a plain reader without the original design. That only works if the article is in the library's press database, and a result is only shown if it verifiably matches.
 - Pages are served as a scripts-free snapshot, so interactive widgets (comments, videos, menus) of the newspaper don't work; text, layout and pictures do.
 - Press-database layouts and news-site markup change; fixes arrive upstream. Update with
   `scripts/sync-upstream.sh`, rebuild.

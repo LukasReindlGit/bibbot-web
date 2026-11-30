@@ -2,12 +2,13 @@
 import { $, api } from './common.js'
 
 const app = document.getElementById('app')
-const url = new URLSearchParams(location.search).get('url')
+const params = new URLSearchParams(location.search)
+const url = params.get('url')
 const status = $('p', { className: 'status', textContent: 'Wird geladen…' })
 app.replaceChildren($('a', { href: './', textContent: '← BibBot' }), status)
 
 try {
-  const r = await api('api/articles', 'POST', { url })
+  const r = await api('api/articles', 'POST', { url, hint: params.get('t') ?? '' })
   for (let job = r.jobId; job; ) {
     await new Promise((res) => setTimeout(res, 1000))
     const j = await api(`api/jobs/${job}`)

@@ -21,7 +21,7 @@ const sha = (s: string) => createHash('sha256').update(s).digest()
 type Job = { state: 'queued' | 'running' | 'done' | 'failed'; message: string; articleId?: string }
 const jobs = new Map<string, Job>()
 let queue: Promise<unknown> = Promise.resolve()
-function startJob(url: URL, id: string): string {
+function startJob(url: URL, id: string, hint: string): string {
   const jobId = randomUUID()
   const job: Job = { state: 'queued', message: 'In der Warteschlange…' }
   jobs.set(jobId, job)
@@ -29,7 +29,7 @@ function startJob(url: URL, id: string): string {
   queue = queue.then(async () => {
     job.state = 'running'
     try {
-      store.saveArticle(await buildPage(url, id, (m) => (job.message = m)))
+      store.saveArticle(await buildPage(url, id, (m) => (job.message = m), hint))
       Object.assign(job, { state: 'done', articleId: id })
     } catch (e: any) {
       Object.assign(job, { state: 'failed', message: e.message })
@@ -52,6 +52,10 @@ const readBody = (req: IncomingMessage): Promise<any> =>
 const cookieToken = (req: IncomingMessage) => /(?:^|; )session=([a-f0-9]+)/.exec(req.headers.cookie ?? '')?.[1] ?? ''
 const clientIp = (req: IncomingMessage) =>
   config.trustProxy ? String(req.headers['x-real-ip'] ?? '') : req.socket.remoteAddress ?? ''
+// Re-send a valid session cookie with the current attributes: sessions created before SameSite was
+// changed from Strict to Lax would otherwise be withheld on links out of the sandboxed page snapshots.
+const refreshCookie = (req: IncomingMessage): Record<string, string> =>
+  store.validSession(cookieToken(req)) ? { 'set-cookie': cookie(cookieToken(req), config.sessionDays * 86400) } : {}
 const cookie = (value: string, maxAge: number) =>
   `session=${value}; Path=${config.basePath || '/'}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${config.secureCookies ? '; Secure' : ''}`
 
@@ -62,7 +66,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   if (method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return send(res, 403)
   const authed = store.validSession(cookieToken(req))
 
-  if (path === '/api/session') return send(res, 200, { authenticated: authed })
+  if (path === '/api/session') return send(res, 200, { authenticated: authed }, refreshCookie(req))
   if (path === '/api/login' && method === 'POST') {
     const ip = clientIp(req)
     if (throttled(ip)) return send(res, 429, { error: 'Zu viele Versuche. Bitte später erneut.' })
@@ -119,11 +123,12 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   if (path === '/api/articles' && method === 'GET') return send(res, 200, { articles: store.listArticles() })
   if (path === '/api/articles' && method === 'POST') {
     let url: URL
-    try { url = store.normalizeUrl((await readBody(req)).url) } catch { return send(res, 400, { error: 'Ungültige URL.' }) }
+    let hint = ''
+    try { const body = await readBody(req); url = store.normalizeUrl(body.url); hint = String(body.hint ?? '').slice(0, 300) } catch { return send(res, 400, { error: 'Ungültige URL.' }) }
     if (!hostFor(url)) return send(res, 400, { error: 'Diese Nachrichtenseite wird nicht unterstützt.' })
     const id = store.articleId(url)
     if (store.getArticle(id)) return send(res, 200, { articleId: id })
-    return send(res, 202, { jobId: startJob(url, id) })
+    return send(res, 202, { jobId: startJob(url, id, hint) })
   }
   const article = /^\/api\/articles\/([a-f0-9]+)$/.exec(path)
   if (article && method === 'DELETE') { store.deleteArticle(article[1]); return send(res, 200) }
@@ -147,6 +152,7 @@ function read(req: IncomingMessage, res: ServerResponse) {
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'private, no-store',
+    ...refreshCookie(req),
     'content-security-policy': "sandbox allow-popups allow-popups-to-escape-sandbox; script-src 'none'; default-src * data: blob: 'unsafe-inline'; frame-ancestors 'none'",
   })
   res.end(a.html.replaceAll('bibbot-read:', `${origin}/read?url=`).replaceAll('bibbot-home:', `${origin}/`))
