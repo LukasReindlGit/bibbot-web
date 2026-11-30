@@ -40,7 +40,14 @@ async function showHome() {
   const grid = $('div', { className: 'tiles' })
   const renderTiles = () => {
     grid.replaceChildren(...tiles.map((t, i) => {
-      const el = $('a', { className: 'tile', href: t.url, target: '_blank', rel: 'noopener', textContent: t.name })
+      const badge = $('span', { className: 'logo letter', textContent: t.name.trim()[0]?.toUpperCase() ?? '?' })
+      let logo = badge
+      if (t.icon) {
+        logo = $('img', { className: 'logo', src: t.icon, alt: '', loading: 'lazy' })
+        logo.addEventListener('error', () => logo.replaceWith(badge)) // no logo found -> initial letter
+      }
+      const el = $('a', { className: 'tile', href: t.url, target: '_blank', rel: 'noopener' }, logo, $('span', { className: 'name', textContent: t.name }))
+      if (t.color) el.style.setProperty('--tile-color', t.color)
       if (editing) {
         el.removeAttribute('href')
         el.append($('button', { className: 'link x', textContent: '✕', onclick: () => saveTiles(tiles.filter((_, j) => j !== i)) }))

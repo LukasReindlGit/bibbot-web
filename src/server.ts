@@ -6,6 +6,7 @@ import { timingSafeEqual, createHash, randomUUID } from 'node:crypto'
 import { config } from './config.js'
 import { fetchArticle, hostFor, resetLibrarySession } from './runner.js'
 import * as store from './store.js'
+import { ensureIcon, readIcon } from './icons.js'
 
 const webDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'web')
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png' }
@@ -100,7 +101,20 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
         store.setTiles(tiles.map((t: any) => ({ name: String(t.name).slice(0, 60), url: store.normalizeUrl(String(t.url)).href })))
       } catch { return send(res, 400, { error: 'Ungültige Kachel.' }) }
     }
-    return send(res, 200, { tiles: store.getTiles() })
+    // attach logo + brand colour (fetched once per site, then cached)
+    const tiles = await Promise.all(store.getTiles().map(async (t) => {
+      const host = new URL(t.url).hostname
+      const m = await ensureIcon(host)
+      return { ...t, icon: m.type ? `api/icon/${host}` : null, color: m.color ?? null }
+    }))
+    return send(res, 200, { tiles })
+  }
+  const icon = /^\/api\/icon\/([\w.-]+)$/.exec(path)
+  if (icon) {
+    const i = readIcon(icon[1])
+    if (!i) return send(res, 404)
+    res.writeHead(200, { 'content-type': i.type, 'cache-control': 'private, max-age=86400', 'content-security-policy': 'sandbox' })
+    return res.end(i.data)
   }
   if (path === '/api/articles' && method === 'GET') return send(res, 200, { articles: store.listArticles() })
   if (path === '/api/articles' && method === 'POST') {
