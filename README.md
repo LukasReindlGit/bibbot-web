@@ -7,14 +7,17 @@ It is a server-side port of the [BibBot](https://github.com/stefanw/bibbot) brow
 extension by Stefan Wehrmeyer: BibBot can't run in mobile Chrome/Safari, so this runs the
 same logic in a headless Chromium on your server and shows you the result in a simple reader.
 
-1. You paste (or share) an article link.
-2. The server opens the article, derives a search query from it, logs in to your
+1. You open a newspaper from a tile (or paste/share an article link).
+2. The server loads the page in a headless Chromium, just like the extension would see it.
+   If there is a paywall it derives a search query from the article, logs in to your
    library's press database (Genios, Munzinger, Nexis, …) and fetches the full text.
-3. You read it. Articles are stored on the server, so re-reading is instant.
+3. You get the **original page** (its design, fonts and pictures) with the library text in
+   place of the paywall. Links to other articles of supported newspapers go through the app
+   again, so you can browse the paper normally.
 
 The landing page has **tiles** for your newspapers (Süddeutsche Zeitung and DER SPIEGEL by
-default; add, remove and share them across your devices with "Kacheln bearbeiten").
-A tile opens the newspaper; share an article link back to this app to read it.
+default, with their logos; add, remove and share them across your devices with "Kacheln
+bearbeiten"). Articles that were opened through the library show up under "Zuletzt gelesen".
 
 You need a library card with access to a digital press database (usually ≤ 10 €/year).
 All sites/libraries BibBot supports are supported here, because the definitions are
@@ -61,8 +64,10 @@ Sign out everywhere by deleting `data/sessions.json`.
 
 - Everything except the login page needs the session cookie (`HttpOnly`, `SameSite=Strict`).
   Failed logins are throttled (10 per IP per 15 min).
-- Only article URLs of sites BibBot knows are fetched, so the server can't be used as a
-  generic proxy. Fetched article HTML is sanitised before it is stored or shown.
+- Only pages of sites BibBot knows are fetched, so the server can't be used as a
+  generic proxy. The library text is sanitised, and the served page is third-party markup:
+  all scripts are removed and it is sent with `sandbox` and `script-src 'none'`, so it can't
+  run code or reach the app's origin.
 - Your library credentials sit in `.env` on the server. If you host it on a shared origin
   (a path like `/bib` next to other apps), other apps on that origin can reach this API with
   your session; a subdomain of its own is safer.
@@ -71,6 +76,7 @@ Sign out everywhere by deleting `data/sessions.json`.
 
 - Some libraries show a captcha now and then (Genios); the app then reports it instead of
   solving it. Try again later.
+- Pages are served as a scripts-free snapshot, so interactive widgets (comments, videos, menus) of the newspaper don't work; text, layout and pictures do.
 - Press-database layouts and news-site markup change; fixes arrive upstream. Update with
   `scripts/sync-upstream.sh`, rebuild.
 - Check your library's terms of use for automated access.
@@ -85,7 +91,8 @@ drives a real one. `src/inject.ts` runs BibBot's extractor inside the news page.
 
 ```
 src/server.ts   http API + static files, job queue (one article at a time)
-src/runner.ts   open article → extract query → SourceBot → sanitised article
+src/runner.ts   open page → paywall? → query → SourceBot → page with library text
+src/inject.ts   runs inside the news page: detect paywall, insert text (upstream SiteBot), snapshot
 src/store.ts    articles, tiles, sessions (JSON files)
 web/            the UI (no build step, no framework)
 test/           node --test: shim+SourceBot against a fake library, API tests

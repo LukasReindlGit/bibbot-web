@@ -8,7 +8,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 git clone -q https://github.com/stefanw/bibbot.git "$TMP/bibbot"
 git -C "$TMP/bibbot" checkout -q "$REF"
-for f in sources providers sites extractor converters utils types test_utils sourcebot tabrunner const; do
+for f in sources providers sites extractor converters utils types test_utils sourcebot tabrunner const sitebot ui services; do
   { echo "// @ts-nocheck"; cat "$TMP/bibbot/src/$f.ts"; } > "vendor/bibbot/$f.ts"
 done
 cp "$TMP/bibbot/LICENSE" LICENSE

@@ -1,16 +1,6 @@
+import { $, api, findUrl, readLink, setUnauthorizedHandler } from './common.js'
+
 const app = document.getElementById('app')
-const $ = (tag, props = {}, ...kids) => {
-  const el = Object.assign(document.createElement(tag), props)
-  el.append(...kids)
-  return el
-}
-const api = async (path, method = 'GET', body) => {
-  const res = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) })
-  const data = await res.json().catch(() => ({}))
-  if (res.status === 401 && path !== 'api/login') return showLogin()
-  if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`)
-  return data
-}
 const show = (...nodes) => app.replaceChildren(...nodes)
 const fmt = (iso) => new Date(iso).toLocaleDateString('de-DE')
 
@@ -25,16 +15,13 @@ function showLogin(msg = '') {
   show($('h1', { textContent: 'BibBot Web' }), form, err)
 }
 
-// pull the first http(s) link out of whatever was pasted/shared ("Headline https://…")
-const findUrl = (text) => /https?:\/\/\S+/.exec(text || '')?.[0]
-
 async function showHome() {
   const [{ tiles }, { articles }, settings] = await Promise.all([api('api/tiles'), api('api/articles'), api('api/settings')])
   let editing = false
   const err = $('p', { className: 'error' })
   const input = $('input', { type: 'url', placeholder: 'Artikel-Link einfügen', required: true })
   const form = $('form', { className: 'row' }, input, $('button', { className: 'primary', textContent: 'Lesen' }))
-  form.onsubmit = (e) => { e.preventDefault(); openArticle(findUrl(input.value) || input.value, err) }
+  form.onsubmit = (e) => { e.preventDefault(); location.href = readLink(findUrl(input.value) || input.value) }
 
   const saveTiles = (t) => api('api/tiles', 'PUT', { tiles: t }).then(showHome).catch((x) => (err.textContent = x.message))
   const grid = $('div', { className: 'tiles' })
@@ -46,8 +33,8 @@ async function showHome() {
         logo = $('img', { className: 'logo', src: t.icon, alt: '', loading: 'lazy' })
         logo.addEventListener('error', () => logo.replaceWith(badge)) // no logo found -> initial letter
       }
-      // supported newspapers open an in-app article list; others just open the site
-      const link = t.supported ? { href: `#site=${encodeURIComponent(t.url)}` } : { href: t.url, target: '_blank', rel: 'noopener' }
+      // supported newspapers open through the app (original design + library text); others just open the site
+      const link = t.supported ? { href: readLink(t.url) } : { href: t.url, target: '_blank', rel: 'noopener' }
       const el = $('a', { className: 'tile', ...link }, logo, $('span', { className: 'name', textContent: t.name }))
       if (t.color) el.style.setProperty('--tile-color', t.color)
       if (editing) {
@@ -65,56 +52,14 @@ async function showHome() {
   const edit = $('button', { className: 'link', textContent: 'Kacheln bearbeiten', onclick: () => { editing = !editing; renderTiles() } })
 
   const recent = $('ul', { className: 'recent' }, ...articles.map((a) =>
-    $('li', {}, $('a', { href: `#a=${a.id}`, textContent: a.title || a.url }), $('div', { className: 'meta', textContent: `${a.host} · ${fmt(a.fetchedAt)}` }))))
+    $('li', {}, $('a', { href: readLink(a.url), textContent: a.title || a.url }), $('div', { className: 'meta' }, `${a.host} · ${fmt(a.fetchedAt)} · `,
+      $('button', { className: 'link', textContent: 'Entfernen', onclick: () => api(`api/articles/${a.id}`, 'DELETE').then(showHome) })))))
   show(
     $('header', {}, $('h1', { textContent: 'BibBot Web' }),
       $('span', {}, $('a', { href: '#settings', textContent: 'Einstellungen' }), ' ', $('button', { className: 'link', textContent: 'Abmelden', onclick: () => api('api/logout', 'POST').then(route) }))),
     ...(settings.providerId ? [] : [$('p', {}, $('a', { href: '#settings', textContent: 'Bibliothek einrichten →' }), ' (nötig, um Artikel zu lesen)')]),
     form, err, $('h2', { textContent: 'Zeitungen' }), grid, edit,
     ...(articles.length ? [$('h2', { textContent: 'Zuletzt gelesen' }), recent] : []),
-  )
-}
-
-async function openArticle(url, errEl) {
-  try {
-    const r = await api('api/articles', 'POST', { url })
-    if (r.articleId) return (location.hash = `a=${r.articleId}`)
-    const status = $('p', { className: 'status', textContent: 'Wird geladen…' })
-    show($('button', { className: 'link', textContent: '← Zurück', onclick: () => (location.href = './') }), status)
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 1000))
-      const j = await api(`api/jobs/${r.jobId}`)
-      status.textContent = j.message
-      if (j.state === 'done') return (location.hash = `a=${j.articleId}`)
-      if (j.state === 'failed') { status.className = 'status error'; return }
-    }
-  } catch (e) { (errEl || app.appendChild($('p'))).textContent = e.message; errEl && (errEl.className = 'error') }
-}
-
-async function showSite(url) {
-  const status = $('p', { className: 'status', textContent: 'Startseite wird geladen…' })
-  const back = $('button', { className: 'link', textContent: '← Zurück', onclick: () => { location.hash = '' } })
-  show(back, status)
-  try {
-    const { items } = await api(`api/front?url=${encodeURIComponent(url)}`)
-    show($('header', {}, back, $('a', { href: url, target: '_blank', rel: 'noopener', textContent: 'Seite im Browser öffnen' })),
-      $('h1', { textContent: new URL(url).hostname.replace(/^www\./, '') }),
-      items.length ? $('ul', { className: 'recent' }, ...items.map((i) =>
-        $('li', {}, $('a', { href: '#', textContent: i.title, onclick: (e) => { e.preventDefault(); openArticle(i.url) } }))))
-        : $('p', { className: 'meta', textContent: 'Keine Artikel gefunden.' }))
-  } catch (e) { status.textContent = e.message; status.className = 'status error' }
-}
-
-async function showArticle(id) {
-  const a = await api(`api/articles/${id}`)
-  const body = $('article', {}, $('h1', { textContent: a.title }))
-  body.insertAdjacentHTML('beforeend', a.html) // sanitized server-side
-  show(
-    $('header', {},
-      $('button', { className: 'link', textContent: '← Zurück', onclick: () => (history.length > 1 ? history.back() : (location.hash = '')) }),
-      $('button', { className: 'link', textContent: 'Löschen', onclick: async () => { await api(`api/articles/${id}`, 'DELETE'); location.hash = '' } })),
-    $('p', { className: 'meta' }, `${a.host} · ${a.date || fmt(a.fetchedAt)} · `, $('a', { href: a.url, textContent: 'Original', target: '_blank', rel: 'noopener' })),
-    body,
   )
 }
 
@@ -150,13 +95,10 @@ async function route() {
   // Android share target / deep link: /?url=…  or  /?text=Headline https://…
   const q = new URLSearchParams(location.search)
   const shared = findUrl(q.get('url') || q.get('text') || '')
-  if (shared) { history.replaceState(null, '', './'); return openArticle(shared) }
-  const id = /^#a=([a-f0-9]+)$/.exec(location.hash)?.[1]
-  if (location.hash === '#settings') return showSettings()
-  const site = /^#site=(.+)$/.exec(location.hash)?.[1]
-  if (site) return showSite(decodeURIComponent(site))
-  return id ? showArticle(id) : showHome()
+  if (shared) return location.replace(readLink(shared))
+  return location.hash === '#settings' ? showSettings() : showHome()
 }
+setUnauthorizedHandler(() => showLogin())
 addEventListener('hashchange', route)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js')
 route()

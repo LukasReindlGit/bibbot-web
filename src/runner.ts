@@ -8,7 +8,8 @@ import { sites, SourceBot } from './vendor.js'
 import { setContext } from './shim/browser.js'
 import { clean } from './sanitize.js'
 
-export type Article = { id: string; url: string; host: string; title: string; date: string; html: string; fetchedAt: string }
+// kind 'article' = paywall replaced with the library text; 'page' = anything else (front page, free article)
+export type Article = { id: string; url: string; host: string; title: string; date: string; kind: 'article' | 'page'; html: string; fetchedAt: string }
 
 const injectJs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'inject.js'), 'utf8')
 const statePath = join(config.dataDir, 'library-state.json')
@@ -38,53 +39,24 @@ export async function resetLibrarySession() {
 
 export const hostFor = (url: URL) => [url.host, url.host.replace(/^(m|amp)\./, 'www.')].find((h) => sites[h])
 
-// Front page of a newspaper -> list of article links (cached 10 min)
-const fronts = new Map<string, { at: number; items: { title: string; url: string }[] }>()
-export async function frontPage(url: URL, host: string) {
-  const hit = fronts.get(url.href)
-  if (hit && Date.now() - hit.at < 600_000) return hit.items
-  await ready
+// 1. open the page in a browser, like a visitor would
+async function openPage(url: URL, host: string) {
   const ctx = await browser.newContext({ userAgent, locale: 'de-DE', timezoneId: 'Europe/Berlin' })
-  try {
-    const page = await ctx.newPage()
-    await page.goto(url.href, { waitUntil: 'load', timeout: 30_000 })
-    await sites[host].testSetup?.(page).catch(() => {}) // consent banner
-    await page.waitForTimeout(1500)
-    const items = await page.evaluate((h) => {
-      const seen = new Set<string>(), out: { title: string; url: string }[] = []
-      for (const a of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-        const u = new URL(a.href)
-        if (u.host !== h || u.pathname.split('/').filter(Boolean).length < 2) continue
-        if (/^\/(gutscheine|thema|autoren|service|newsletter|abo|shop|video)\b/.test(u.pathname)) continue
-        u.hash = ''; u.search = ''
-        const title = (a.querySelector('h1,h2,h3,h4,[class*=headline]') ?? a).textContent!.replace(/\s+/g, ' ').trim()
-        if (title.length < 25 || seen.has(u.href)) continue
-        seen.add(u.href)
-        out.push({ title: title.slice(0, 200), url: u.href })
-      }
-      return out.slice(0, 60)
-    }, host)
-    fronts.set(url.href, { at: Date.now(), items })
-    return items
-  } finally {
-    await ctx.close()
-  }
-}
-
-// 1. open the article (paywalled) page and derive a library search query from it
-async function readArticlePage(url: URL, host: string) {
-  const ctx = await browser.newContext({ userAgent, locale: 'de-DE', timezoneId: 'Europe/Berlin' })
-  try {
-    const page = await ctx.newPage()
-    await page.goto(url.href, { waitUntil: 'load', timeout: 30_000 })
-    const site = sites[host]
-    await site.testSetup?.(page).catch(() => {}) // consent banners
-    if (typeof site.waitOnLoad === 'number') await page.waitForTimeout(site.waitOnLoad)
-    await page.addScriptTag({ content: injectJs })
-    return await page.evaluate((h) => (window as any).__bibbot(h), host)
-  } finally {
-    await ctx.close()
-  }
+  const page = await ctx.newPage()
+  await page.goto(url.href, { waitUntil: 'load', timeout: 30_000 })
+  const site = sites[host]
+  await site.testSetup?.(page).catch(() => {}) // consent banners
+  if (typeof site.waitOnLoad === 'number') await page.waitForTimeout(site.waitOnLoad)
+  // scroll through once so lazy-loaded images get their real src
+  await page.evaluate(async () => {
+    for (let y = 0; y < Math.min(document.body.scrollHeight, 20000); y += 700) {
+      scrollTo(0, y)
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    scrollTo(0, 0)
+  })
+  await page.addScriptTag({ content: injectJs })
+  return { ctx, page }
 }
 
 // 2. log in to the library (upstream SourceBot) and extract the article text
@@ -107,23 +79,48 @@ function readFromLibrary(site: any, articleInfo: any, onStatus: (m: string) => v
   })
 }
 
-export async function fetchArticle(url: URL, id: string, onStatus: (m: string) => void): Promise<Article> {
+const words = (s: string) => [...new Set(s.toLowerCase().match(/[a-zäöüß]{5,}/g) ?? [])]
+// Is the library text really this article? (the press-database search can return a neighbour)
+function looksRight(parts: string[], reference: string) {
+  const ref = words(reference)
+  if (ref.length < 4) return true
+  const text = parts.join(' ').replace(/<[^>]+>/g, ' ').toLowerCase()
+  const hits = ref.filter((w) => text.includes(w)).length
+  return hits >= 3 && hits / ref.length >= 0.4
+}
+
+export async function buildPage(url: URL, id: string, onStatus: (m: string) => void): Promise<Article> {
   await ready
   const host = hostFor(url)
   if (!host) throw new Error('Diese Nachrichtenseite wird nicht unterstützt.')
-  const site = sites[host]
 
-  onStatus('Artikel wird geöffnet…')
-  const info = await readArticlePage(url, host)
-  if (!info.paywall) throw new Error('Kein Paywall erkannt – dieser Artikel ist vermutlich frei lesbar (über „Seite im Browser öffnen“).')
-  // BibBot's selectors sometimes find no teaser text; the headline is a decent search query then
-  info.articleInfo.query ||= info.title.replace(/[!:?;'"„“”«»/()]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 12).join(' ')
-  if (!info.articleInfo.query) throw new Error('Aus dem Artikel konnte keine Suchanfrage ermittelt werden.')
-
-  const parts = await readFromLibrary(site, info.articleInfo, onStatus)
-  await library.storageState({ path: statePath })
-  return {
-    id, url: url.href, host, title: info.title, date: info.date,
-    html: clean(parts.join('')), fetchedAt: new Date().toISOString(),
+  onStatus('Seite wird geöffnet…')
+  const { ctx, page } = await openPage(url, host)
+  try {
+    const info = await page.evaluate((h) => (window as any).__bibbot(h), host)
+    let kind: Article['kind'] = 'page'
+    if (info.paywall) {
+      // BibBot's own query first; the headline is the fallback (and the only query if its selectors found nothing)
+      const headline = info.title.replace(/[!:?;'"„“”«»/()]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 12).join(' ')
+      const queries = [...new Set([info.articleInfo.query, headline].filter(Boolean))]
+      if (!queries.length) throw new Error('Aus dem Artikel konnte keine Suchanfrage ermittelt werden.')
+      let parts: string[] | null = null
+      let failure: Error | null = null
+      for (const query of queries) {
+        try {
+          const found = await readFromLibrary(sites[host], { ...info.articleInfo, query }, onStatus)
+          if (looksRight(found, `${info.articleInfo.query} ${info.title}`)) { parts = found; break }
+          failure = new Error('Artikel nicht gefunden (der Treffer passte nicht zum Artikel).')
+        } catch (e: any) { failure = e }
+      }
+      if (!parts) throw failure!
+      await library.storageState({ path: statePath })
+      await page.evaluate(([h, p]) => (window as any).__bibbotInsert(h, p), [host, parts.map(clean)] as const)
+      kind = 'article'
+    }
+    const html: string = await page.evaluate((h) => (window as any).__bibbotSnapshot(h), host)
+    return { id, url: url.href, host, title: info.title, date: info.date, kind, html, fetchedAt: new Date().toISOString() }
+  } finally {
+    await ctx.close()
   }
 }

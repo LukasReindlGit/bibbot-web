@@ -4,7 +4,7 @@ import { join, dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto'
 import { config } from './config.js'
-import { fetchArticle, frontPage, hostFor, resetLibrarySession } from './runner.js'
+import { buildPage, hostFor, resetLibrarySession } from './runner.js'
 import * as store from './store.js'
 import { ensureIcon, readIcon } from './icons.js'
 
@@ -29,7 +29,7 @@ function startJob(url: URL, id: string): string {
   queue = queue.then(async () => {
     job.state = 'running'
     try {
-      store.saveArticle(await fetchArticle(url, id, (m) => (job.message = m)))
+      store.saveArticle(await buildPage(url, id, (m) => (job.message = m)))
       Object.assign(job, { state: 'done', articleId: id })
     } catch (e: any) {
       Object.assign(job, { state: 'failed', message: e.message })
@@ -53,12 +53,12 @@ const cookieToken = (req: IncomingMessage) => /(?:^|; )session=([a-f0-9]+)/.exec
 const clientIp = (req: IncomingMessage) =>
   config.trustProxy ? String(req.headers['x-real-ip'] ?? '') : req.socket.remoteAddress ?? ''
 const cookie = (value: string, maxAge: number) =>
-  `session=${value}; Path=${config.basePath || '/'}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${config.secureCookies ? '; Secure' : ''}`
+  `session=${value}; Path=${config.basePath || '/'}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${config.secureCookies ? '; Secure' : ''}`
 
 // ---------- routes ----------
 async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   const method = req.method!
-  // CSRF: state-changing calls must be same-origin JSON (SameSite=Strict cookie is the second layer)
+  // CSRF: state-changing calls must be same-origin JSON (SameSite=Lax cookie is the second layer)
   if (method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return send(res, 403)
   const authed = store.validSession(cookieToken(req))
 
@@ -109,13 +109,6 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     }))
     return send(res, 200, { tiles })
   }
-  if (path === '/api/front') {
-    let url: URL
-    try { url = store.normalizeUrl(new URL(req.url!, 'http://x').searchParams.get('url') ?? '') } catch { return send(res, 400) }
-    const host = hostFor(url)
-    if (!host) return send(res, 400, { error: 'Diese Nachrichtenseite wird nicht unterstützt.' })
-    try { return send(res, 200, { items: await frontPage(url, host) }) } catch { return send(res, 502, { error: 'Startseite konnte nicht geladen werden.' }) }
-  }
   const icon = /^\/api\/icon\/([\w.-]+)$/.exec(path)
   if (icon) {
     const i = readIcon(icon[1])
@@ -128,20 +121,35 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     let url: URL
     try { url = store.normalizeUrl((await readBody(req)).url) } catch { return send(res, 400, { error: 'Ungültige URL.' }) }
     if (!hostFor(url)) return send(res, 400, { error: 'Diese Nachrichtenseite wird nicht unterstützt.' })
-    if (!store.getProviderSettings()) return send(res, 400, { error: 'Bibliothek ist noch nicht eingerichtet (Einstellungen).' })
     const id = store.articleId(url)
     if (store.getArticle(id)) return send(res, 200, { articleId: id })
     return send(res, 202, { jobId: startJob(url, id) })
   }
   const article = /^\/api\/articles\/([a-f0-9]+)$/.exec(path)
-  if (article) {
-    if (method === 'DELETE') { store.deleteArticle(article[1]); return send(res, 200) }
-    const a = store.getArticle(article[1])
-    return a ? send(res, 200, a) : send(res, 404)
-  }
+  if (article && method === 'DELETE') { store.deleteArticle(article[1]); return send(res, 200) }
   const job = /^\/api\/jobs\/([\w-]+)$/.exec(path)
   if (job) return jobs.has(job[1]) ? send(res, 200, jobs.get(job[1])) : send(res, 404)
   send(res, 404)
+}
+
+// GET /read?url=…  the newspaper page in its original design (library text injected if it was paywalled)
+function read(req: IncomingMessage, res: ServerResponse) {
+  const base = config.basePath
+  if (!store.validSession(cookieToken(req))) { res.writeHead(302, { location: base + '/' }); return res.end() }
+  let url: URL
+  try { url = store.normalizeUrl(new URL(req.url!, 'http://x').searchParams.get('url') ?? '') } catch { return send(res, 400, { error: 'Ungültige URL.' }) }
+  if (!hostFor(url)) return send(res, 400, { error: 'Diese Nachrichtenseite wird nicht unterstützt.' })
+  const a = store.getArticle(store.articleId(url))
+  if (!a) return serveStatic(res, '/read.html') // loading page: starts the job, reloads when done
+  const proto = config.trustProxy ? String(req.headers['x-forwarded-proto'] ?? 'https') : 'http'
+  const origin = `${proto}://${req.headers.host}${base}`
+  // The snapshot is third-party markup: no scripts at all, and a sandbox so it can't touch this origin.
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'private, no-store',
+    'content-security-policy': "sandbox allow-popups allow-popups-to-escape-sandbox; script-src 'none'; default-src * data: blob: 'unsafe-inline'; frame-ancestors 'none'",
+  })
+  res.end(a.html.replaceAll('bibbot-read:', `${origin}/read?url=`).replaceAll('bibbot-home:', `${origin}/`))
 }
 
 function serveStatic(res: ServerResponse, path: string) {
@@ -165,6 +173,7 @@ createServer(async (req, res) => {
   }
   try {
     if (path === '/healthz') return send(res, 200)
+    if (path === '/read') return read(req, res)
     return path.startsWith('/api/') ? await api(req, res, path) : serveStatic(res, path)
   } catch (e) {
     console.error(e)

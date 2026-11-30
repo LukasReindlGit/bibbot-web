@@ -55,18 +55,26 @@ test('article requests: unsupported and invalid urls are rejected', async () => 
   assert.equal((await call('/api/articles/zzz')).status, 404)
 })
 
+test('/read: needs login, rejects unsupported sites, shows the loading page for new articles', async () => {
+  const anon = await fetch(`${base}/read?url=https://www.spiegel.de/`, { redirect: 'manual' })
+  assert.equal(anon.status, 302)
+  assert.equal((await call('/read?url=https%3A%2F%2Fexample.com%2Fx')).status, 400)
+  const page = await call('/read?url=https%3A%2F%2Fwww.spiegel.de%2Fx-a-1')
+  assert.equal(page.status, 200)
+  assert.match(await page.text(), /read\.js/)
+})
+
 test('login is throttled after repeated failures', async () => {
   let last = 0
   for (let i = 0; i < 12; i++) last = (await call('/api/login', 'POST', { password: 'bad' + i })).status
   assert.equal(last, 429)
 })
 
-test('settings: no library yet blocks articles; saving keeps the password secret', async () => {
+test('settings: saving the library login keeps the password secret', async () => {
   cookie = cookie || ''
   const before = await (await call('/api/settings')).json()
   assert.equal(before.providerId, null)
   assert.ok(before.providers.length > 5)
-  assert.equal((await call('/api/articles', 'POST', { url: 'https://www.spiegel.de/x-a-1' })).status, 400)
   assert.equal((await call('/api/settings', 'PUT', { providerId: 'nope', options: {} })).status, 400)
   assert.equal((await call('/api/settings', 'PUT', { providerId: 'voebb.de', options: { username: 'u' } })).status, 400)
   const ok = await (await call('/api/settings', 'PUT', { providerId: 'voebb.de', options: { username: 'u', password: 'secret-pw' } })).json()

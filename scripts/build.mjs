@@ -22,7 +22,7 @@ await build({
 
 // test bundles, only with --tests (the Docker image does not contain test/)
 if (process.argv.includes('--tests')) await build({
-  entryPoints: ['test/library.test.ts', 'test/server.test.ts'],
+  entryPoints: ['test/library.test.ts', 'test/server.test.ts', 'test/snapshot.test.ts'],
   outdir: 'dist-test',
   outExtension: { '.js': '.mjs' },
   bundle: true,
@@ -39,6 +39,7 @@ await build({
   outdir: 'dist',
   bundle: true,
   platform: 'browser',
+  alias: { 'webextension-polyfill': './src/shim/browser.ts' }, // SiteBot imports it; unused in the page
   format: 'iife',
   target: 'chrome120',
   logLevel: 'info',

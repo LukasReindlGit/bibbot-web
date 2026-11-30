@@ -25,16 +25,28 @@ export function normalizeUrl(raw: string): URL {
 export const articleId = (u: URL) => createHash('sha1').update(u.href).digest('hex').slice(0, 16)
 
 const articlePath = (id: string) => dir('articles', `${id.replace(/[^a-f0-9]/g, '')}.json`)
-export const getArticle = (id: string) => readJson<Article | null>(articlePath(id), null)
+// Library articles are kept; other pages (front pages, free articles) only for a few minutes.
+const PAGE_TTL_MS = 10 * 60_000
+export const isFresh = (a: Article) => a.kind === 'article' || Date.now() - Date.parse(a.fetchedAt) < PAGE_TTL_MS
+export const getArticle = (id: string) => {
+  const a = readJson<Article | null>(articlePath(id), null)
+  return a && isFresh(a) ? a : null
+}
 export const saveArticle = (a: Article) => writeJson(articlePath(a.id), a)
 export const deleteArticle = (id: string) => rmSync(articlePath(id), { force: true })
 export const listArticles = () =>
   readdirSync(dir('articles'))
     .map((f) => readJson<Article | null>(dir('articles', f), null))
-    .filter((a): a is Article => !!a)
+    .filter((a): a is Article => !!a && a.kind === 'article')
     .map(({ html, ...meta }) => meta)
     .sort((a, b) => b.fetchedAt.localeCompare(a.fetchedAt))
     .slice(0, 50)
+
+// drop stale pages on startup
+for (const f of readdirSync(dir('articles'))) {
+  const a = readJson<Article | null>(dir('articles', f), null)
+  if (!a || (a.kind !== 'article' && Date.now() - Date.parse(a.fetchedAt) > 864e5)) rmSync(dir('articles', f), { force: true })
+}
 
 // ---- landing-page tiles (shared by all devices) ----
 export type Tile = { name: string; url: string }
