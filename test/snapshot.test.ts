@@ -10,11 +10,12 @@ const html = `<!doctype html><html class="sp-message-open"><head><title>t</title
 <body onload="alert(1)" style="position:fixed;overflow:hidden"><div style="height:3000px"></div><h1>Titel der Meldung mit genug Wörtern</h1>
 <div class=pay>Bitte zahlen</div><div class=pay id=p2>Nochmal zahlen</div><div class=main><p>Teaser</p></div>
 <img src="/pic.png"><img class="lazyload" src="data:image/gif;base64,R0lGOD" data-src="/lazy.png" sizes="auto"><picture><source data-srcset="/a.webp 1x"><img class="lazyload" src="data:image/svg+xml,%3Csvg%3E" data-src="/b.png"></picture><a href="https://www.spiegel.de/politik/x-a-1" target=_blank>spiegel</a><a href="https://example.com/z">other</a>
+<div id="promo" style="position:fixed;bottom:0;width:100%;height:200px"><button>Dialog schließen</button>Jahresabo gratis</div><div id="veil" style="position:fixed;inset:0"></div><header id="top" style="position:fixed;top:0">Menü</header>
 <script>document.title='changed'</script><noscript>nojs</noscript><iframe src="https://ads.example"></iframe>
 <script>document.getElementById('b').sheet.insertRule('.cssom{color:blue}')</script></body></html>`
 
 test('insert replaces the paywall with the library text; snapshot keeps design, drops scripts', async () => {
-  const server = createServer((_, res) => { res.setHeader('content-type', 'text/html'); res.end(html) })
+  const server = createServer((_, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(html) })
   await new Promise<void>((r) => server.listen(0, r))
   const host = `localhost:${(server.address() as any).port}`
   const browser = await chromium.launch({ args: ['--no-sandbox'] })
@@ -47,6 +48,8 @@ test('insert replaces the paywall with the library text; snapshot keeps design, 
     assert.doesNotMatch(snap, /<script|onload|<iframe|<noscript/i)
     assert.match(snap, /href="bibbot-read:https%3A%2F%2Fwww\.spiegel\.de%2Fpolitik%2Fx-a-1"/) // supported paper -> via the app
     assert.match(snap, /href="https:\/\/example\.com\/z"/)    // everything else untouched
+    assert.doesNotMatch(snap, /id="promo"|id="veil"/)        // pop-ups and tap-blocking layers dropped
+    assert.match(snap, /id="top"/)                            // normal fixed header kept
     assert.match(snap, /data-bibbot[^>]*href="bibbot-home:"/)
 
     // the snapshot must scroll even though the original body was scroll-locked

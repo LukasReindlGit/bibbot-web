@@ -45,6 +45,21 @@ w.__bibbotInsert = (host: string, parts: string[]) => {
 // Markers `bibbot-read:` / `bibbot-home:` are replaced by the server with its public URL when serving.
 w.__bibbotSnapshot = (host: string) => {
   const doc = document.cloneNode(true) as Document
+  // Pop-ups (promo banners, newsletter/consent dialogs) can't be closed without the site's scripts,
+  // so drop floating elements that look like dialogs. Positions come from the live page, removal happens in the copy.
+  const liveAll = [...document.querySelectorAll('*')]
+  const copyAll = [...doc.querySelectorAll('*')]
+  const dialogish = /dialog|modal|popup|pop-up|overlay|consent|newsletter|paywall|cookie|interstitial/i
+  liveAll.forEach((el, i) => {
+    if (el === document.body || el === document.documentElement || !/^(fixed|sticky)$/.test(getComputedStyle(el).position)) return
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height) return
+    const text = (el.textContent ?? '').trim()
+    const closable = !!el.querySelector('button, [role=button], a') && /schlie(ß|ss)en|close|ablehnen|später|no thanks|nein danke/i.test(text + ' ' + [...el.querySelectorAll('[aria-label], [title]')].map((e) => (e.getAttribute('aria-label') ?? '') + (e.getAttribute('title') ?? '')).join(' '))
+    const named = el.matches('[role=dialog], [role=alertdialog], [aria-modal=true], dialog') || dialogish.test(el.id + ' ' + el.className)
+    const backdrop = !text && r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9 // empty full-screen layer blocks taps
+    if (getComputedStyle(el).position === 'fixed' && (closable || named || backdrop)) copyAll[i]?.remove()
+  })
   // CSS-in-JS often adds rules via the CSSOM only: copy them into the style text
   const live = [...document.querySelectorAll('style')]
   const copy = [...doc.querySelectorAll('style')]
