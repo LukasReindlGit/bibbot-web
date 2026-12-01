@@ -12,29 +12,70 @@ import { BAR_CSS } from './bar.js'
 // kind 'article' = paywall replaced with the library text; 'page' = anything else (front page, free article)
 export type Article = { id: string; url: string; host: string; title: string; date: string; kind: 'article' | 'page'; html: string; fetchedAt: string }
 
-const injectJs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'inject.js'), 'utf8')
+let injectJs = ''
+const inject = () => (injectJs ||= readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'inject.js'), 'utf8'))
 const statePath = join(config.dataDir, 'library-state.json')
 const UA_TAIL = 'Safari/537.36'
 
-let browser: Browser
-let library: BrowserContext
-let userAgent: string
+// ---- browser lifecycle: started on demand, closed when idle, relaunched if it dies ----
+let browser: Browser | null = null
+let library: BrowserContext // the logged-in-to-the-library context; its cookies are persisted in statePath
+let userAgent = ''
+let launching: Promise<void> | null = null
+let active = 0
+let idleTimer: NodeJS.Timeout | undefined
 
-async function start() {
-  browser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] })
-  userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browser.version()} ${UA_TAIL}`
-  library = await browser.newContext({
+async function launch() {
+  const b = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] })
+  b.on('disconnected', () => { if (browser === b) browser = null }) // crash / OOM kill: next job starts a new one
+  userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${b.version()} ${UA_TAIL}`
+  library = await b.newContext({
     userAgent, locale: 'de-DE', timezoneId: 'Europe/Berlin',
     storageState: existsSync(statePath) ? statePath : undefined, // keeps the library login between runs
   })
   setContext(library)
+  browser = b
 }
-const ready = start()
+
+async function closeBrowser() {
+  const b = browser
+  if (!b || active > 0) return
+  browser = null
+  await library.storageState({ path: statePath }).catch(() => {})
+  await b.close().catch(() => {})
+}
+
+// Runs `fn` with a live browser. The browser closes `browserIdleMs` after the last user is done.
+async function withBrowser<T>(fn: () => Promise<T>): Promise<T> {
+  clearTimeout(idleTimer)
+  active++
+  try {
+    for (let attempt = 0; ; attempt++) {
+      if (!browser?.isConnected()) {
+        launching ??= launch().finally(() => { launching = null })
+        await launching
+      }
+      try {
+        return await fn()
+      } catch (e: any) {
+        // the browser died under us: retry once with a fresh one
+        if (attempt === 0 && !browser?.isConnected()) continue
+        throw e
+      }
+    }
+  } finally {
+    if (--active === 0) idleTimer = setTimeout(closeBrowser, config.browserIdleMs)
+  }
+}
+
+// for tests/diagnostics
+export const browserRunning = () => !!browser?.isConnected()
+export const killBrowserForTest = () => browser?.close()
+export { withBrowser }
 
 // call after the library login changed: forget the old library session
 export async function resetLibrarySession() {
-  await ready
-  await library.clearCookies()
+  await library?.clearCookies().catch(() => {}) // only exists while a browser has run
   rmSync(statePath, { force: true })
 }
 
@@ -42,7 +83,7 @@ export const hostFor = (url: URL) => [url.host, url.host.replace(/^(m|amp)\./, '
 
 // 1. open the page in a browser, like a visitor would
 async function openPage(url: URL, host: string) {
-  const ctx = await browser.newContext({ userAgent, locale: 'de-DE', timezoneId: 'Europe/Berlin' })
+  const ctx = await browser!.newContext({ userAgent, locale: 'de-DE', timezoneId: 'Europe/Berlin' })
   const page = await ctx.newPage()
   await page.goto(url.href, { waitUntil: 'load', timeout: 30_000 })
   const site = sites[host]
@@ -56,7 +97,7 @@ async function openPage(url: URL, host: string) {
     }
     scrollTo(0, 0)
   })
-  await page.addScriptTag({ content: injectJs })
+  await page.addScriptTag({ content: inject() })
   return { ctx, page }
 }
 
@@ -128,8 +169,10 @@ async function readerFromLibrary(url: URL, host: string, id: string, hint: strin
   return { id, url: url.href, host, title, date: '', kind: 'article', html, fetchedAt: new Date().toISOString() }
 }
 
-export async function buildPage(url: URL, id: string, onStatus: (m: string) => void, hint = ''): Promise<Article> {
-  await ready
+export const buildPage = (url: URL, id: string, onStatus: (m: string) => void, hint = ''): Promise<Article> =>
+  withBrowser(() => build(url, id, onStatus, hint))
+
+async function build(url: URL, id: string, onStatus: (m: string) => void, hint: string): Promise<Article> {
   const host = hostFor(url)
   if (!host) throw new Error('Diese Nachrichtenseite wird nicht unterstützt.')
 

@@ -13,6 +13,7 @@ export const config = {
   sessionDays: Number(env.SESSION_DAYS || 30),
   secureCookies: env.INSECURE_COOKIES !== '1',
   trustProxy: env.TRUST_PROXY === '1', // believe X-Real-IP (only when reachable solely via the reverse proxy)
+  browserIdleMs: Number(env.BROWSER_IDLE_SECONDS || 120) * 1000, // close Chromium after this much inactivity
   jobTimeoutMs: Number(env.JOB_TIMEOUT_SECONDS || 120) * 1000,
 }
 

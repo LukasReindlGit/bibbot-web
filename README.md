@@ -54,6 +54,7 @@ On iOS paste the link into the field.
 | `PROVIDER`, `PROVIDER_USERNAME`, `PROVIDER_PASSWORD` | Optional: library login from the environment instead of the settings page. |
 | `BASE_PATH` | e.g. `/bib`. |
 | `JOB_TIMEOUT_SECONDS` | Per-article limit (120). |
+| `BROWSER_IDLE_SECONDS` | Chromium starts on demand and closes after this much inactivity (120); a crashed browser is replaced automatically. |
 | `TRUST_PROXY=1` | Set by the compose file: believe `X-Real-IP` for the login throttle. |
 
 State lives in `./data`: articles, tiles, the library login (`provider.json`), hashed session tokens and the library's login
